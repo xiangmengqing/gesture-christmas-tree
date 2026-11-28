@@ -31,6 +31,20 @@ h1 { font-size: clamp(28px, 4vw, 52px); margin: 0; font-weight: 400; letter-spac
 .loader-text { font-size: 11px; letter-spacing: 5px; margin-top: 22px; text-transform: uppercase; color: rgba(212,175,55,.7); }
 #help { position: absolute; top: 34px; left: 34px; z-index: 10; font-size: 10px; line-height: 1.9; letter-spacing: 1px; color: rgba(212,175,55,.5); pointer-events: none; }
 #help b { color: rgba(212,175,55,.85); font-weight: 400; }
+#mobile-controls { display: none; position: absolute; left: 10px; right: 10px; bottom: 66px; z-index: 12; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+#mobile-controls button { background: rgba(20,20,20,.72); border: 1px solid rgba(212,175,55,.45); color: #d4af37; padding: 11px 2px; font-size: 11px; letter-spacing: 0; border-radius: 5px; backdrop-filter: blur(6px); cursor: pointer; -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+#mobile-controls button:active { background: #d4af37; color: #100c00; }
+@media (pointer: coarse), (max-width: 720px) {
+  #help { display: none; }
+  #mobile-controls { display: grid; }
+  #status { bottom: 12px; font-size: 10px; padding: 6px 12px; max-width: 92vw; overflow: hidden; text-overflow: ellipsis; }
+  #webcam-wrapper { bottom: auto; top: 74px; right: 12px; width: 104px; height: 78px; }
+  h1 { letter-spacing: 4px; }
+  .upload-btn { padding: 9px 12px; letter-spacing: 1px; font-size: 10px; }
+  .hint-text { display: none; }
+  #blessing { font-size: 12px; letter-spacing: 1px; white-space: normal; width: 90vw; text-align: center; }
+  #mode-badge { top: auto; bottom: 118px; right: 12px; }
+}
 </style>
 <script type="importmap">
 {
@@ -60,6 +74,18 @@ h1 { font-size: clamp(28px, 4vw, 52px); margin: 0; font-weight: 400; letter-spac
   <div><b>T</b> 切换树形风格（锥形/螺旋/塔松）</div>
   <div><b>G</b> 切换造型（树/圣诞老人/小房子/雪景）</div>
   <div><b>S</b> 开关雪花飘落 · <b>R</b> 录屏导出视频</div>
+</div>
+<div id="mobile-controls">
+  <button data-key="1">🎄 树</button>
+  <button data-key="2">✧ 星云</button>
+  <button data-key="3">🖼 聚焦</button>
+  <button data-key="g">🎅 造型</button>
+  <button data-key="t">🌲 树形</button>
+  <button data-key="c">📷 手势</button>
+  <button data-key="s">❄ 雪花</button>
+  <button data-key="r">⏺ 录屏</button>
+  <button data-key="m">🎵 音乐</button>
+  <button data-key="h">👁 界面</button>
 </div>
 <div id="mode-badge">圣诞树</div>
 <div id="blessing"></div>
@@ -663,7 +689,7 @@ function scheduleMelodyLoop() {
   }
   audioCtxBox.timer = setTimeout(scheduleMelodyLoop, (t - audioCtxBox.ctx.currentTime - 0.15) * 1000);
 }
-musicToggle.addEventListener('click', () => {
+function toggleMusic() {
   if (!audioCtxBox.ctx) audioCtxBox.ctx = new (window.AudioContext || window.webkitAudioContext)();
   if (audioCtxBox.playing) {
     audioCtxBox.playing = false;
@@ -678,7 +704,8 @@ musicToggle.addEventListener('click', () => {
       setStatus('内置铃铛版《Jingle Bells》播放中');
     });
   }
-});
+}
+musicToggle.addEventListener('click', toggleMusic);
 
 // ---------- 手势识别 ----------
 const HAND_HISTORY = [];
@@ -743,14 +770,22 @@ async function startCamera() {
     if (!handLandmarker) {
       setStatus('正在加载手势模型…');
       const vision = await FilesetResolver.forVisionTasks('./vendor/mediapipe/wasm');
-      handLandmarker = await HandLandmarker.createFromOptions(vision, {
-        baseOptions: { modelAssetPath: './hand_landmarker.task', delegate: 'GPU' },
+      const baseOpts = './hand_landmarker.task';
+      const options = (delegate) => ({
+        baseOptions: { modelAssetPath: baseOpts, delegate },
         runningMode: 'VIDEO',
         numHands: 1,
         minHandDetectionConfidence: 0.5,
         minHandPresenceConfidence: 0.5,
         minTrackingConfidence: 0.5
       });
+      try {
+        handLandmarker = await HandLandmarker.createFromOptions(vision, options('GPU'));
+      } catch (gpuErr) {
+        console.warn('GPU delegate failed, falling back to CPU:', gpuErr);
+        setStatus('GPU 不可用 · 切换 CPU 模式…');
+        handLandmarker = await HandLandmarker.createFromOptions(vision, options('CPU'));
+      }
       detectLoop();
       setStatus('手势识别就绪 · 张开手掌试试');
     }
@@ -777,8 +812,7 @@ addEventListener('pointermove', (e) => {
   targetRotation += (e.clientX - dragX) * 0.006;
   dragX = e.clientX;
 });
-addEventListener('keydown', (e) => {
-  const k = e.key.toLowerCase();
+function handleAction(k) {
   if (k === '1') setState(STATE.TREE);
   else if (k === '2') setState(STATE.SCATTER);
   else if (k === '3') setState(STATE.FOCUS);
@@ -801,6 +835,7 @@ addEventListener('keydown', (e) => {
     setStatus('造型：' + FORMS[formIdx] + ' · 再按 G 换下一个');
   }
   else if (k === 'h') uiLayer.classList.toggle('ui-hidden');
+  else if (k === 'm') toggleMusic();
   else if (k === 'c') {
     if (cameraOn) {
       if (videoStream) videoStream.getTracks().forEach(t => t.stop());
@@ -809,6 +844,10 @@ addEventListener('keydown', (e) => {
       setStatus('摄像头已关闭');
     } else startCamera();
   }
+}
+addEventListener('keydown', (e) => handleAction(e.key.toLowerCase()));
+document.querySelectorAll('#mobile-controls button').forEach(btn => {
+  btn.addEventListener('click', () => handleAction(btn.dataset.key));
 });
 addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight;
@@ -866,10 +905,15 @@ async function init() {
   setStatus('场景就绪 · 按 G 切换造型，或按 1/2/3 切换模式');
   showBlessing(currentBlessList()[0]);
   setTimeout(() => loaderEl.classList.add('hidden'), 500);
+  const isTouch = matchMedia('(pointer: coarse)').matches;
   setTimeout(() => {
-    if (!cameraOn) setStatus('按 C 开启摄像头手势控制 · 或按 1/2/3 切换模式');
+    if (!cameraOn) setStatus(isTouch
+      ? '点「📷 手势」开启摄像头 · 或点上方按钮切换模式'
+      : '按 C 开启摄像头手势控制 · 或按 1/2/3 切换模式');
   }, 6000);
-  try { await startCamera(); } catch (e) { setStatus('按 C 开启摄像头 · 或按 1/2/3 切换模式'); }
+  if (!isTouch) {
+    try { await startCamera(); } catch (e) { setStatus('按 C 开启摄像头 · 或按 1/2/3 切换模式'); }
+  }
 }
 init();
 </script>
